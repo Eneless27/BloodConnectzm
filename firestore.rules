@@ -1,0 +1,149 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.admin == true;
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isFacilityStaff(facilityId) {
+      return signedIn()
+        && facilityId is string
+        && get(/databases/$(database)/documents/users/$(request.auth.uid))
+          .data.facilityId == facilityId;
+    }
+
+    function isMatchingFacilityNotification(uid, requestId) {
+      let requestData = get(
+        /databases/$(database)/documents/blood_requests/$(requestId)
+      ).data;
+      let donorData = get(
+        /databases/$(database)/documents/donor_profiles/$(uid)
+      ).data;
+      return isFacilityStaff(requestData.facilityId)
+        && requestData.status == 'facility_verified'
+        && requestData.requesterUid != uid
+        && donorData.alertOptIn == true
+        && donorData.available == true
+        && donorData.bloodGroup == requestData.bloodGroup
+        && donorData.province == requestData.province
+        && request.resource.data.bloodGroup == requestData.bloodGroup
+        && request.resource.data.province == requestData.province;
+    }
+
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.role in ['donor', 'requester'];
+      allow update: if (
+          isOwner(uid)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.role == resource.data.role
+          && (('facilityId' in request.resource.data)
+              == ('facilityId' in resource.data))
+          && (!('facilityId' in resource.data)
+              || request.resource.data.facilityId == resource.data.facilityId)
+        ) || (
+          isAdmin()
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['facilityId', 'updatedAt'])
+          && (!('facilityId' in request.resource.data)
+              || request.resource.data.facilityId is string)
+        );
+      allow delete: if isAdmin();
+    }
+
+    match /donor_profiles/{uid} {
+      allow read: if isOwner(uid) || isAdmin()
+        || (signedIn() && resource.data.alertOptIn == true
+            && resource.data.available == true);
+      allow create, update: if isOwner(uid)
+        && request.resource.data.uid == uid
+        && request.resource.data.keys().hasOnly([
+          'uid', 'bloodGroup', 'province', 'district', 'available',
+          'alertOptIn', 'shareContact', 'location', 'updatedAt'
+        ]);
+      allow delete: if isOwner(uid) || isAdmin();
+    }
+
+    match /blood_requests/{requestId} {
+      allow create: if signedIn()
+        && request.resource.data.requesterUid == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.keys().hasOnly([
+          'requesterUid', 'facilityId', 'bloodGroup', 'units', 'province',
+          'district', 'facilityName', 'facilityType', 'urgency', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.facilityId is string
+        && request.resource.data.facilityName is string;
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.requesterUid == request.auth.uid)
+        || (signedIn()
+            && resource.data.status in ['approved', 'facility_verified'])
+        || isFacilityStaff(resource.data.facilityId);
+      allow update: if isAdmin()
+        || (isFacilityStaff(resource.data.facilityId)
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'facility_verified'
+            && request.resource.data.verifiedByUid == request.auth.uid
+            && request.resource.data.verifiedByFacilityId == resource.data.facilityId
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status', 'updatedAt', 'verifiedByUid', 'verifiedByFacilityId'
+            ]))
+        || (signedIn() && resource.data.requesterUid == request.auth.uid
+            && request.resource.data.requesterUid == resource.data.requesterUid
+            && request.resource.data.status == resource.data.status
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'updatedAt'
+            ]));
+      allow delete: if isAdmin();
+    }
+
+    match /request_private/{requestId} {
+      allow create: if signedIn()
+        && request.resource.data.requesterUid == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'requesterUid', 'facilityId', 'facilityPhone', 'contactName',
+          'contactPhone', 'notes', 'createdAt'
+        ]);
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.requesterUid == request.auth.uid)
+        || isFacilityStaff(resource.data.facilityId);
+      allow update, delete: if isAdmin()
+        || (signedIn() && resource.data.requesterUid == request.auth.uid);
+    }
+
+    match /donations/{donationId} {
+      allow create: if signedIn()
+        && request.resource.data.donorUid == request.auth.uid;
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.donorUid == request.auth.uid);
+      allow update, delete: if isAdmin()
+        || (signedIn() && resource.data.donorUid == request.auth.uid);
+    }
+
+    match /notifications/{uid}/items/{notificationId} {
+      allow read, update: if isOwner(uid);
+      allow create: if isAdmin()
+        || (request.resource.data.requestId == notificationId
+            && request.resource.data.keys().hasOnly([
+              'title', 'message', 'kind', 'requestId', 'bloodGroup',
+              'province', 'createdAt', 'read'
+            ])
+            && request.resource.data.kind == 'match'
+            && request.resource.data.read == false
+            && isMatchingFacilityNotification(uid, notificationId));
+      allow delete: if isAdmin();
+    }
+  }
+}

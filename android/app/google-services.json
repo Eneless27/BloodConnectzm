@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "483112964901",
+    "project_id": "bloodconnect-232ea",
+    "storage_bucket": "bloodconnect-232ea.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:483112964901:android:4e0dea889edd4c8024c0cc",
+        "android_client_info": {
+          "package_name": "com.bloodconnectzm.blood_connect_zm"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCMKzesdSXOsI9E_UZJUh5lEpOTpkxEjcg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
